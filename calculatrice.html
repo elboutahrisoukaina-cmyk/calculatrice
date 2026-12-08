@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calculatrice</title>
+<style>
+  :root {
+    --fond:#e9ecef; --boitier:#f8f9fa; --ecran:#1f2a30; --ecran-texte:#e8f1f2; --ecran-sous:#8fa3ad;
+    --touche:#fff; --texte:#212529; --operateur:#dde3e8; --accent:#0b7a75; --danger:#c8553d;
+    --sci:#eef1f4; --ombre:rgba(0,0,0,.12);
+  }
+  [data-theme="dark"] {
+    --fond:#14181b; --boitier:#22282d; --ecran:#0d1114; --touche:#2f373d; --texte:#f1f3f5;
+    --operateur:#3b444b; --sci:#2a3238; --ombre:rgba(0,0,0,.5); --accent:#17a39c;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--fond);
+    font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif; color:var(--texte); padding:12px 0; }
+  .calc { width:min(94vw,380px); padding:16px; background:var(--boitier); border-radius:22px;
+    box-shadow:0 12px 32px var(--ombre); }
+  button { font:inherit; border:none; border-radius:12px; background:var(--touche); color:var(--texte);
+    cursor:pointer; box-shadow:0 2px 0 var(--ombre); transition:transform .08s, filter .15s; }
+  button:hover { filter:brightness(.95); }
+  button:active { transform:translateY(2px); box-shadow:none; }
+  button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  .barre { display:flex; gap:6px; margin-bottom:12px; }
+  .barre button { padding:8px 10px; font-size:.85rem; background:var(--operateur); }
+  .barre .mode { flex:1; }
+  .barre button[aria-pressed="true"] { background:var(--accent); color:#fff; }
+  .ecran { position:relative; background:var(--ecran); border-radius:14px; padding:12px 16px;
+    margin-bottom:12px; text-align:right; min-height:104px; display:flex; flex-direction:column;
+    justify-content:flex-end; cursor:copy; }
+  .mem { position:absolute; left:14px; top:10px; color:var(--accent); font-weight:700; font-size:.85rem; }
+  .apercu { color:var(--ecran-sous); min-height:1.5em; word-break:break-all; }
+  .expr { color:var(--ecran-texte); font-size:2.4rem; font-weight:600; line-height:1.2; word-break:break-all; }
+  .histo { max-height:170px; overflow:auto; margin-bottom:12px; background:var(--sci); border-radius:12px; padding:8px; }
+  .histo button { display:block; width:100%; text-align:right; padding:8px; margin-bottom:4px; font-size:.95rem; }
+  .histo small { display:block; color:var(--ecran-sous); }
+  .vide { text-align:center; color:var(--ecran-sous); padding:10px; margin:0; }
+  .grille { display:grid; gap:8px; margin-bottom:8px; }
+  .m { grid-template-columns:repeat(4,1fr); }
+  .m button { padding:7px 0; font-size:.85rem; background:var(--sci); }
+  .s { grid-template-columns:repeat(5,1fr); }
+  .s button { padding:11px 0; font-size:1rem; background:var(--sci); }
+  .p { grid-template-columns:repeat(4,1fr); margin-bottom:0; gap:10px; }
+  .p button { padding:16px 0; font-size:1.3rem; }
+  .p .op { background:var(--operateur); }
+  .p .c { background:var(--danger); color:#fff; }
+  .p .eq { background:var(--accent); color:#fff; }
+  .p .zero { grid-column:span 2; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main class="calc" aria-label="Calculatrice">
+  <div class="barre">
+    <button class="mode" id="bSimple" aria-pressed="true">Simple</button>
+    <button class="mode" id="bSci" aria-pressed="false">Scientifique</button>
+    <button id="bHisto" aria-pressed="false" aria-label="Historique">Historique</button>
+    <button id="bTheme" aria-label="Changer de thème">Thème</button>
+  </div>
+  <div class="ecran" id="ecran" title="Cliquer pour copier" aria-live="polite">
+    <span class="mem" id="mem" hidden>M</span>
+    <div class="apercu" id="apercu"></div>
+    <div class="expr" id="expr">0</div>
+  </div>
+  <div class="histo" id="histo" hidden></div>
+  <div class="grille m" id="gMem"></div>
+  <div class="grille s" id="gSci" hidden></div>
+  <div class="grille p" id="gPrinc"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let expr = "", fini = false, deg = true, mem = 0, hist = [], derniere = "";
+try { hist = JSON.parse(localStorage.getItem("calc-hist") || "[]"); } catch (e) {}
+
+/* ---------- Construction des touches ---------- */
+const K = (l, k, v, c = "") => `<button class="${c}" data-k="${k}" data-v="${v}">${l}</button>`;
+$("gMem").innerHTML = ["MC","MR","M+","M−"].map(x => K(x, "mem", x)).join("");
+$("gSci").innerHTML = [
+  K("sin","f","sin("),K("cos","f","cos("),K("tan","f","tan("),K("ln","f","ln("),K("log","f","log("),
+  K("√","f","√("),K("x²","op","^2"),K("xʸ","op","^"),K("π","f","π"),K("e","f","e"),
+  K("(","f","("),K(")","f",")"),K("n!","op","!"),K("1/x","f","1/("),`<button id="bDeg" data-k="deg">DEG</button>`
+].join("");
+$("gPrinc").innerHTML = [
+  K("C","clear","","c"),K("⌫","del","","op"),K("%","op","%","op"),K("÷","op","÷","op"),
+  K("7","n","7"),K("8","n","8"),K("9","n","9"),K("×","op","×","op"),
+  K("4","n","4"),K("5","n","5"),K("6","n","6"),K("−","op","−","op"),
+  K("1","n","1"),K("2","n","2"),K("3","n","3"),K("+","op","+","op"),
+  K("0","n","0","zero"),K(",","dot",""),K("=","eq","","eq")
+].join("");
+
+/* ---------- Évaluation (sans eval) ---------- */
+function arrondir(v) {
+  if (!isFinite(v)) throw Error("x");
+  if (Math.abs(v) < 1e-12) return "0";
+  return String(parseFloat(v.toPrecision(12)));
+}
+function evaluer(src) {
+  let s = src.replace(/×/g,"*").replace(/÷/g,"/").replace(/−/g,"-");
+  const ouvertes = (s.match(/\(/g)||[]).length - (s.match(/\)/g)||[]).length;
+  if (ouvertes > 0) s += ")".repeat(ouvertes);
+  const re = /(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+)|(sin|cos|tan|ln|log|√|π|e|[+\-*\/^%!()])/y;
+  const T = [];
+  while (re.lastIndex < s.length) {
+    const m = re.exec(s);
+    if (!m) throw Error("x");
+    T.push(m[1] !== undefined ? { n: parseFloat(m[1]) } : { s: m[2] });
+  }
+  const rad = x => deg ? x * Math.PI / 180 : x;
+  const fn = { sin:x=>Math.sin(rad(x)), cos:x=>Math.cos(rad(x)), tan:x=>Math.tan(rad(x)),
+               ln:Math.log, log:Math.log10, "√":Math.sqrt };
+  const debuts = ["sin","cos","tan","ln","log","√","π","e","("];
+  let i = 0;
+  const is = x => T[i] && T[i].s === x;
+  const fact = n => { if (!Number.isInteger(n) || n < 0 || n > 170) throw Error("x");
+    let r = 1; for (let k = 2; k <= n; k++) r *= k; return r; };
+  function expression() {
+    let v = terme();
+    while (is("+") || is("-")) { const o = T[i++].s; const r = terme(); v = o === "+" ? v + r : v - r; }
+    return v;
+  }
+  function terme() {
+    let v = unaire();
+    for (;;) {
+      if (is("*") || is("/")) { const o = T[i++].s; const r = unaire(); v = o === "*" ? v * r : v / r; }
+      else if (T[i] && (T[i].n !== undefined || debuts.includes(T[i].s))) v *= unaire();
+      else return v;
+    }
+  }
+  function unaire() {
+    if (is("-")) { i++; return -unaire(); }
+    if (is("+")) { i++; return unaire(); }
+    return puissance();
+  }
+  function puissance() {
+    const b = postfixe();
+    if (is("^")) { i++; return Math.pow(b, unaire()); }
+    return b;
+  }
+  function postfixe() {
+    let v = primaire();
+    while (is("%") || is("!")) v = T[i++].s === "%" ? v / 100 : fact(v);
+    return v;
+  }
+  function fermer() { if (!is(")")) throw Error("x"); i++; }
+  function primaire() {
+    const t = T[i++];
+    if (!t) throw Error("x");
+    if (t.n !== undefined) return t.n;
+    if (t.s === "π") return Math.PI;
+    if (t.s === "e") return Math.E;
+    if (t.s === "(") { const v = expression(); fermer(); return v; }
+    if (fn[t.s]) { if (!is("(")) throw Error("x"); i++; const v = expression(); fermer(); return fn[t.s](v); }
+    throw Error("x");
+  }
+  const r = expression();
+  if (i < T.length) throw Error("x");
+  return r;
+}
+
+/* ---------- Affichage ---------- */
+const virgule = t => t.replace(/\./g, ",");
+function rendre(message) {
+  const txt = virgule(expr || "0");
+  $("expr").textContent = txt;
+  $("expr").style.fontSize = txt.length > 16 ? "1.5rem" : txt.length > 10 ? "1.9rem" : "2.4rem";
+  let ap = "";
+  if (message) ap = message;
+  else if (fini) ap = virgule(derniere) + " =";
+  else if (!/^-?[\d.]*$/.test(expr)) { try { ap = "= " + virgule(arrondir(evaluer(expr))); } catch (e) {} }
+  $("apercu").textContent = ap;
+  $("mem").hidden = mem === 0;
+}
+function rendreHisto() {
+  const h = $("histo");
+  h.innerHTML = hist.length
+    ? hist.map((x, i) => `<button data-i="${i}"><small>${virgule(x.e)} =</small>${virgule(x.r)}</button>`).join("")
+      + `<button data-i="clear">Effacer l'historique</button>`
+    : `<p class="vide">Aucun calcul pour l'instant.</p>`;
+}
+
+/* ---------- Actions ---------- */
+function ajouter(k, v) {
+  if (fini) {
+    if (k === "n" || k === "f" || k === "dot") expr = "";
+    fini = false;
+  }
+  if (k === "n" || k === "f") expr += v;
+  else if (k === "dot") {
+    const seg = expr.match(/[\d.]*$/)[0];
+    if (seg.includes(".")) return;
+    expr += seg ? "." : "0.";
+  } else if (k === "op") {
+    if (v === "%" || v === "!" || v === "^2") { if (/[\d.)πe]$/.test(expr)) expr += v; }
+    else if (!expr) expr = v === "−" ? "−" : "0" + v;
+    else {
+      const dernier = expr.slice(-1);
+      const estOp = /[+−\-×÷^]/.test(dernier);
+      expr = estOp && !(v === "−" && /[×÷^]/.test(dernier)) ? expr.slice(0, -1) + v : expr + v;
+    }
+  }
+  rendre();
+}
+function egal() {
+  if (!expr || fini) return;
+  try {
+    const r = arrondir(evaluer(expr));
+    derniere = expr;
+    hist.unshift({ e: expr, r });
+    hist = hist.slice(0, 30);
+    try { localStorage.setItem("calc-hist", JSON.stringify(hist)); } catch (e) {}
+    expr = r; fini = true;
+    rendreHisto(); rendre();
+  } catch (e) { rendre("Calcul impossible"); }
+}
+function valeurCourante() { try { return parseFloat(arrondir(evaluer(expr || "0"))); } catch (e) { return 0; } }
+function memoire(v) {
+  if (v === "MC") mem = 0;
+  else if (v === "M+") mem += valeurCourante();
+  else if (v === "M−") mem -= valeurCourante();
+  else if (v === "MR") {
+    if (fini) { expr = ""; fini = false; }
+    const t = arrondir(mem);
+    expr += mem < 0 ? "(" + t + ")" : t;
+  }
+  rendre();
+}
+function effacer() {
+  if (fini) { expr = ""; fini = false; }
+  else expr = expr.replace(/(sin|cos|tan|ln|log|√)\($|.$/, "");
+  rendre();
+}
+
+$("gMem").parentElement.addEventListener("click", e => {
+  const b = e.target.closest("button[data-k]");
+  if (!b) return;
+  const { k, v } = b.dataset;
+  if (k === "eq") egal();
+  else if (k === "clear") { expr = ""; fini = false; rendre(); }
+  else if (k === "del") effacer();
+  else if (k === "mem") memoire(v);
+  else if (k === "deg") { deg = !deg; b.textContent = deg ? "DEG" : "RAD"; rendre(); }
+  else ajouter(k, v);
+});
+
+$("histo").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.i === "clear") { hist = []; try { localStorage.removeItem("calc-hist"); } catch (x) {} }
+  else { derniere = hist[b.dataset.i].e; expr = hist[b.dataset.i].r; fini = true; }
+  rendreHisto(); rendre();
+});
+
+$("bSimple").onclick = $("bSci").onclick = e => {
+  const sci = e.currentTarget.id === "bSci";
+  $("gSci").hidden = !sci;
+  $("bSci").setAttribute("aria-pressed", sci);
+  $("bSimple").setAttribute("aria-pressed", !sci);
+};
+$("bHisto").onclick = e => {
+  const ouvert = $("histo").hidden;
+  $("histo").hidden = !ouvert;
+  e.currentTarget.setAttribute("aria-pressed", ouvert);
+};
+$("bTheme").onclick = () => {
+  const r = document.documentElement;
+  r.dataset.theme = r.dataset.theme === "dark" ? "light" : "dark";
+};
+$("ecran").onclick = async () => {
+  try { await navigator.clipboard.writeText(expr || "0"); rendre("Copié"); setTimeout(() => rendre(), 900); }
+  catch (e) { rendre("Copie impossible"); }
+};
+
+/* ---------- Clavier ---------- */
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.key;
+  if (/^[0-9]$/.test(t)) ajouter("n", t);
+  else if (t === "." || t === ",") ajouter("dot");
+  else if (t === "+") ajouter("op", "+");
+  else if (t === "-") ajouter("op", "−");
+  else if (t === "*") ajouter("op", "×");
+  else if (t === "/") { e.preventDefault(); ajouter("op", "÷"); }
+  else if (t === "^") ajouter("op", "^");
+  else if (t === "%" || t === "!") ajouter("op", t);
+  else if (t === "(" || t === ")") ajouter("f", t);
+  else if (t === "Enter" || t === "=") { e.preventDefault(); egal(); }
+  else if (t === "Backspace") effacer();
+  else if (t === "Escape") { expr = ""; fini = false; rendre(); }
+});
+
+document.documentElement.dataset.theme =
+  matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+rendreHisto();
+rendre();
+</script>
+</body>
+</html>
